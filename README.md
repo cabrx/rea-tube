@@ -2,7 +2,7 @@
 
 Página para descargar vídeos de YouTube (y de otras webs que soporte yt-dlp) desde cualquier ordenador, sin instalar nada. Es gratis.
 
-**Página:** https://raulcabrejasvillarreal-web.github.io/rea-tube/
+**Página:** https://cabrx.github.io/rea-tube/
 
 - **Descargar WAV**: solo el audio, en WAV.
 - **Descargar MP4**: el vídeo en la máxima calidad disponible.
