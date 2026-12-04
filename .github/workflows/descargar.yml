@@ -23,7 +23,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
@@ -44,7 +44,7 @@ jobs:
           FORMATO: ${{ inputs.formato }}
           YT_COOKIES: ${{ secrets.YT_COOKIES }}
         run: |
-          set -euo pipefail
+          set -uo pipefail
           case "$URL" in
             http://*|https://*) ;;
             *) echo "::error::El enlace debe empezar por http:// o https://"; exit 1 ;;
@@ -52,7 +52,8 @@ jobs:
 
           args=(--no-playlist -o "salida/%(title).150B.%(ext)s")
 
-          # Opcional: cookies de YouTube (secreto YT_COOKIES) por si YouTube bloquea a GitHub
+          # Opcional: cookies de YouTube (secreto YT_COOKIES)
+          trap 'rm -f cookies.txt' EXIT
           if [ -n "${YT_COOKIES:-}" ]; then
             printf '%s\n' "$YT_COOKIES" > cookies.txt
             args+=(--cookies cookies.txt)
@@ -65,9 +66,42 @@ jobs:
             args+=(-f "bv*+ba/b" -S "res,fps,vcodec,acodec:aac" --merge-output-format mp4)
           fi
 
-          yt-dlp "${args[@]}" -- "$URL"
-          rm -f cookies.txt
-          ls -la salida
+          bajar() { yt-dlp "${args[@]}" "$@" -- "$URL"; }
+
+          # 1) Directo
+          if bajar; then ls -la salida; exit 0; fi
+          rm -rf salida
+
+          # 2) YouTube suele bloquear las IP de GitHub: reintentar por Cloudflare WARP (gratis)
+          echo "::warning::Descarga directa bloqueada. Reintentando con Cloudflare WARP..."
+          curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg \
+            | sudo gpg --yes --dearmor --output /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg
+          echo "deb [signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ $(lsb_release -cs) main" \
+            | sudo tee /etc/apt/sources.list.d/cloudflare-client.list >/dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq cloudflare-warp
+          sleep 3
+          warp-cli --accept-tos registration new
+          warp-cli --accept-tos mode proxy
+          warp-cli --accept-tos connect
+          for i in $(seq 1 20); do
+            warp-cli --accept-tos status | grep -q Connected && break
+            sleep 2
+          done
+          warp-cli --accept-tos status
+          curl -s --socks5-hostname 127.0.0.1:40000 https://www.cloudflare.com/cdn-cgi/trace | grep -E '^warp=' || true
+
+          for cliente in default tv web_safari mweb android_vr; do
+            echo "::group::WARP + cliente $cliente"
+            extra=(--proxy socks5://127.0.0.1:40000)
+            if [ "$cliente" != default ]; then extra+=(--extractor-args "youtube:player_client=$cliente"); fi
+            if bajar "${extra[@]}"; then echo "::endgroup::"; ls -la salida; exit 0; fi
+            echo "::endgroup::"
+            rm -rf salida
+          done
+
+          echo "::error::YouTube ha bloqueado la descarga incluso con WARP. Prueba otra vez más tarde o añade el secreto YT_COOKIES."
+          exit 1
 
       - name: Subir a la release «descargas»
         env:
