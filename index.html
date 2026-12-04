@@ -298,6 +298,7 @@ $('#form').addEventListener('submit', async e => {
     $('#dlg').close(); aviso('Conectado. Ya puedes pegar enlaces.', 'ok'); refrescar();
   } catch (err) {
     cfg = anterior; $('#dlgMsg').className = 'msg err'; $('#dlgMsg').textContent = err.message;
+    if (err.status === 401 && !nuevo.token.startsWith('github_pat_')) $('#dlgMsg').textContent = `Eso no es un token (tiene ${nuevo.token.length} caracteres). El token empieza por github_pat_ y tiene unos 90: cópialo con el botón de copiar que sale al lado justo después de generarlo.`;
   }
 });
 $('#olvidar').addEventListener('click', () => {
