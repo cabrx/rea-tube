@@ -1,0 +1,87 @@
+name: Descargar
+run-name: "${{ inputs.formato }} · ${{ inputs.url }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: Enlace del vídeo
+        required: true
+        type: string
+      formato:
+        description: Formato
+        required: true
+        default: wav
+        type: choice
+        options: [wav, mp4]
+
+permissions:
+  contents: write
+
+jobs:
+  descargar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # yt-dlp necesita un motor de JavaScript para sacar todos los formatos de YouTube
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Instalar yt-dlp y ffmpeg
+        run: |
+          pip install -q -U "yt-dlp[default]"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+
+      - name: Descargar
+        env:
+          URL: ${{ inputs.url }}
+          FORMATO: ${{ inputs.formato }}
+          YT_COOKIES: ${{ secrets.YT_COOKIES }}
+        run: |
+          set -euo pipefail
+          case "$URL" in
+            http://*|https://*) ;;
+            *) echo "::error::El enlace debe empezar por http:// o https://"; exit 1 ;;
+          esac
+
+          args=(--no-playlist -o "salida/%(title).150B.%(ext)s")
+
+          # Opcional: cookies de YouTube (secreto YT_COOKIES) por si YouTube bloquea a GitHub
+          if [ -n "${YT_COOKIES:-}" ]; then
+            printf '%s\n' "$YT_COOKIES" > cookies.txt
+            args+=(--cookies cookies.txt)
+          fi
+
+          if [ "$FORMATO" = "wav" ]; then
+            args+=(-x --audio-format wav)
+          else
+            # La mejor imagen y el mejor sonido que haya, unidos en MP4
+            args+=(-f "bv*+ba/b" -S "res,fps,vcodec,acodec:aac" --merge-output-format mp4)
+          fi
+
+          yt-dlp "${args[@]}" -- "$URL"
+          rm -f cookies.txt
+          ls -la salida
+
+      - name: Subir a la release «descargas»
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -uo pipefail
+          gh release view descargas >/dev/null 2>&1 \
+            || gh release create descargas --title "Descargas" --latest=false \
+                 --notes "Archivos de REA TUBE. Se borran desde la página." \
+            || true
+          for intento in 1 2 3; do
+            gh release upload descargas salida/* --clobber && exit 0
+            sleep 5
+          done
+          echo "::error::No se pudo subir el archivo"
+          exit 1
